@@ -1,7 +1,7 @@
 # Runtime dependencies: the complete, pinned dependency graph (UTF-8).
 # Tested on CPython 3.12 and 3.13 (numpy 2.5 requires Python >= 3.12).
 # Face recognition uses OpenCV's built-in YuNet + SFace (CPU); no PyTorch needed.
-Django==5.2.19            # LTS release line, supported until April 2028
+Django==5.2.20            # LTS release line, supported until April 2028
 asgiref==3.13.0           # Django dependency
 sqlparse==0.6.1           # Django dependency
 pillow==13.0.0            # image decoding/validation (also required by ImageField)
