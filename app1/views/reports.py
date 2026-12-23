@@ -6,7 +6,7 @@ from django.views.decorators.http import require_GET
 
 from .. import scope
 from ..forms import ReportFilterForm
-from ..models import Batch, BatchMembership
+from ..models import Batch, BatchMembership, Student
 from ..services.register import LABELS, RegisterContext, day_range, summary
 from .attendance import csv_response, local_time
 from .students import perm
@@ -23,7 +23,14 @@ def _batches_for(user):
 def _report_students(user, form):
     data = form.cleaned_data
     start, end, batch = data["date_from"], data["date_to"], data.get("batch")
-    students = scope.students_for(user, on=end) | scope.students_for(user, on=start)
+    students = Student.objects.all()
+    if not scope.sees_all(user):
+        # Anyone who was in one of the user's batches on any day of the range, not only
+        # on its first or last day.
+        overlapping = BatchMembership.objects.filter(
+            batch__in=scope.assigned_batch_ids(user), start_date__lte=end
+        ).exclude(end_date__lte=start)
+        students = students.filter(pk__in=overlapping.values("student_id"))
     students = students.filter(enrolled_on__lte=end).exclude(left_on__lte=start)
     if batch is not None:
         in_batch = BatchMembership.objects.filter(batch=batch, start_date__lte=end).exclude(end_date__lte=start)

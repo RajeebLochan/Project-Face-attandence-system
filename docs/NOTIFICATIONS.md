@@ -100,8 +100,9 @@ Each address gets at most one summary per day, even if the command runs repeated
 
 - **Development:** messages are written to `var/sent-mail/` by default.
 - **Mailpit:** run `docker compose --profile mailtest up -d mailpit`, set `EMAIL_HOST=mailpit`
-  (or `localhost`), `EMAIL_PORT=1025` and `EMAIL_USE_TLS=false`, then read messages at
-  <http://127.0.0.1:8025>.
+  (or `localhost` when the app runs outside Docker), `EMAIL_PORT=1025` and `EMAIL_USE_TLS=false`,
+  then read messages at <http://127.0.0.1:8025>. Development settings write mail to files unless
+  you also set `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend`.
 - **Tests:** they use Django's in-memory backend and never contact a mail server.
 
 ## Troubleshooting

@@ -148,6 +148,9 @@ again.
 cp deploy/env.production.example .env
 # set SITE_ADDRESS=localhost, SITE_URL=https://localhost, DJANGO_ALLOWED_HOSTS=localhost,
 # DJANGO_CSRF_TRUSTED_ORIGINS=https://localhost, EMAIL_HOST=mailpit, EMAIL_PORT=1025, EMAIL_USE_TLS=false
+docker compose build
+docker compose run --rm web migrate
+docker compose run --rm web manage createsuperuser
 docker compose --profile mailtest up -d
 ```
 

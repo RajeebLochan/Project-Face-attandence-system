@@ -22,7 +22,7 @@ def is_due(config, now=None):
 
 
 def build_context(user, day, config):
-    students = students_for(user, on=day).filter(enrolled_on__lte=day)
+    students = students_for(user, on=day).filter(enrolled_on__lte=day).exclude(left_on__lte=day)
     counts = {}
     for status in statuses_for_day(students, day):
         counts[status.status] = counts.get(status.status, 0) + 1

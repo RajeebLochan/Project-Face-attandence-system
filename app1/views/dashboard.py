@@ -11,7 +11,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from .. import scope
-from ..models import BatchSchedule, InstitutionSettings, OutboundEmail
+from ..models import InstitutionSettings, OutboundEmail
 from ..notifications import worker
 from ..notifications.core import email_transport_problems
 from ..recognition.model_files import MODEL_FILES
@@ -47,11 +47,15 @@ def _timeline(entries, day):
     return marks
 
 
-def _expected_marker(students, day):
-    schedules = {}
-    for schedule in BatchSchedule.objects.filter(effective_from__lte=day).order_by("effective_from"):
-        schedules[schedule.batch_id] = schedule
-    starts = sorted({(s.start_time, s.grace_minutes) for s in schedules.values()})
+def _expected_marker(register, day):
+    """Expected start of the batches that the students on this register belong to today."""
+    starts = set()
+    for student in register.students:
+        batch = register.batch_on(student.pk, day)
+        schedule = register.schedule_on(batch.pk, day) if batch else None
+        if schedule is not None:
+            starts.add((schedule.start_time, schedule.grace_minutes))
+    starts = sorted(starts)
     if not starts:
         return None
     start_time, grace = starts[0]
@@ -104,7 +108,7 @@ def home(request):
             not_recorded=counts.get("not_recorded", 0),
             checked_out=sum(1 for _, s in entries if s.record and s.record.check_out_time),
             timeline=_timeline(entries, today),
-            expected=_expected_marker(students, today),
+            expected=_expected_marker(register, today),
         )
     if user.has_perm("app1.view_attendance"):
         context["open_records"] = (

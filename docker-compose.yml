@@ -94,6 +94,7 @@ services:
     profiles: ["mailtest"]
     ports:
       - "127.0.0.1:8025:8025"   # web inbox, local only
+      - "127.0.0.1:1025:1025"   # SMTP, local only (for a development server outside Docker)
     logging:
       driver: json-file
       options: { max-size: "5m", max-file: "2" }
