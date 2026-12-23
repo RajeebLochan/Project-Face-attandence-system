@@ -2,13 +2,14 @@
 {% block title %}Review {{ student.name }}{% endblock %}
 {% block content %}
 <div class="breadcrumb"><a href="{% url 'student-list' %}">Students</a> / <a href="{% url 'student-detail' student.pk %}">{{ student.name }}</a></div>
-<div class="page-head"><h1>Review enrolment photo</h1></div>
+<div class="page-head"><h1>Review enrolment photos</h1></div>
 <div class="split split-even">
   <section class="panel" aria-labelledby="photo-title">
-    <h2 id="photo-title" class="visually-hidden">Photo</h2>
+    <h2 id="photo-title" class="visually-hidden">Photos</h2>
     {% if student.image %}
       <img class="photo" src="{% url 'student-photo' student.pk %}" alt="Enrolment photo of {{ student.name }}">
-      <p class="help">Check that this is clearly the named student, alone and facing the camera.</p>
+      {% include "students/_angle_photos.html" %}
+      <p class="help">Check that every photo is clearly the named student, alone, and taken of the real person and not of a picture.</p>
     {% else %}<p class="muted">No photo is stored, so this student cannot be authorised.</p>{% endif %}
   </section>
   <section class="panel" aria-labelledby="who-title">

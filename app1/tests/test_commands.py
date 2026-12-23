@@ -8,12 +8,12 @@ from django.core.files.base import ContentFile
 from django.core.management import CommandError, call_command
 from django.test import override_settings
 
-from app1.models import FaceEmbedding, Student
+from app1.models import AnglePhoto, FaceEmbedding, Student, student_photo_path
 from app1.recognition.model_files import ModelFile
 from app1.storage import PrivateMediaStorage
 
 from .fakes import FakeFaceEngine
-from .helpers import BLUE, RED, AppTestCase, image_bytes, make_student
+from .helpers import BLUE, RED, AppTestCase, image_bytes, make_student, pose_photo
 
 
 def fake_models(directory, payloads):
@@ -87,6 +87,18 @@ class RebuildEmbeddingsTests(AppTestCase):
         self.assertFalse(withdrawn.embeddings.exists())
         self.assertFalse(missing.embeddings.exists())
         self.assertIn(f"student #{missing.pk}: photo missing or unreadable", out.getvalue())
+
+    def test_rebuild_includes_side_photos_and_reports_unreadable_ones(self):
+        student = make_student(colour=RED, embedding=False)
+        storage = PrivateMediaStorage()
+        for pose in ("left", "up"):
+            name = storage.save(student_photo_path(None, "x.jpg"), pose_photo(pose))
+            AnglePhoto.objects.create(student=student, pose=pose, image=name)
+        storage.delete(name)  # the "up" file is gone
+        out = StringIO()
+        call_command("rebuild_face_embeddings", stdout=out)
+        self.assertEqual(set(student.embeddings.values_list("pose", flat=True)), {"front", "left"})
+        self.assertIn(f"student #{student.pk}: up photo skipped", out.getvalue())
 
     @override_settings(FACE_ENGINE="app1.tests.fakes.UnavailableFaceEngine")
     def test_rebuild_requires_models(self):

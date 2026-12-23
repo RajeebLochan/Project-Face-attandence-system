@@ -41,7 +41,7 @@ Test files are in `app1/tests/`.
 | VAL-02 | Invalid report date caused 500 | Filter form validation with errors shown on the page | `test_attendance.ReportTests` | Done |
 | VAL-03 | `"false"` authorised a student | Strict choice field (`authorize` / `revoke`) | `test_enrollment.AuthorizationTests.test_strict_decision_values` | Done |
 | SSRF-01 | Arbitrary camera source URLs | Server-side camera sources removed entirely | `test_startup` | Done |
-| CV-05 | No liveness / presentation-attack defence | Every match needs staff confirmation; kiosk text warns about photos and screens | — | **Open:** no liveness detection. Multi-frame consistency would not be liveness and was not claimed |
+| CV-05 | No liveness / presentation-attack defence | The kiosk asks for random head turns, judged on the server from how the nose moves against the eyes and mouth; still pictures cannot follow. Staff confirmation stays | `test_liveness`, `test_browser` | **Partly open:** a video that follows the requested order, or a 3D mask, can pass; not tried with real phones and people |
 | CV-06 | Labels drawn on the wrong faces | Kiosk accepts exactly one face per frame; box and embedding kept together | `test_kiosk.RecognizeStateTests.test_unsuitable_frames` | Done |
 | CV-07 | Models loaded and downloaded at import | Lazy engine; explicit `setup_face_models` from a pinned commit with SHA-256 verification; `check` and `migrate` do not import OpenCV | `test_startup`, `test_commands.SetupFaceModelsTests` | Done |
 | DB-01 | Missing constraints and indexes; `CASCADE` loses history | Unique registration number, unique `(student, date)`, check constraint, indexes, `PROTECT`, choices for branch and year | `test_attendance.ConstraintTests`, `test_migrations` | Upgrade preflight blocks on conflicts and never merges data |
@@ -75,7 +75,7 @@ Test files are in `app1/tests/`.
 
 - No attendance percentages, absence or lateness: the system has no timetable or session data to
   compute them correctly.
-- No unsupervised automatic attendance: without liveness detection, a person must confirm each match.
+- No unsupervised automatic attendance: the head-turn check does not stop every fake, so a person must confirm each match.
 - No course/session management platform (out of scope).
 
 ## Follow-up: operations, notifications and deployment
@@ -95,5 +95,5 @@ Built on top of the remediation above without replacing any of it.
 Still open:
 
 - the historical data exposure (owner actions in the runbook);
-- uncalibrated recognition accuracy and no liveness check;
+- uncalibrated recognition accuracy, and a head-turn check that a matching video could pass;
 - untested real cameras and mail providers.

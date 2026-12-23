@@ -42,7 +42,8 @@ class AccessMatrixTests(AppTestCase):
                 self.assertTrue(response["Location"].startswith(reverse("login") + "?next="))
 
     def test_anonymous_json_endpoints_return_401(self):
-        for url in (reverse("kiosk-recognize"), reverse("kiosk-confirm")):
+        for url in (reverse("kiosk-recognize"), reverse("kiosk-confirm"),
+                    reverse("student-photo-check")):
             response = self.client.post(url)
             self.assertEqual(response.status_code, 401)
             self.assertEqual(response.json()["status"], "unauthenticated")

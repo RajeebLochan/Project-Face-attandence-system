@@ -96,9 +96,9 @@ directory** and remove any web-server alias that pointed at it.
 The old system never recorded consent. For each student who should use face recognition:
 
 1. Give them (or their parent/guardian) the completed privacy notice and get written consent.
-2. Open the student, choose **Replace photo**, tick the consent box, and capture a new photo.
-   This records consent and creates the face template.
-3. An attendance admin reviews the photo and authorises the student.
+2. Open the student, choose **Replace photos**, tick the consent box, and take the four guided
+   photos. This records consent and creates the face templates.
+3. An attendance admin reviews the photos and authorises the student.
 
 For students who do not consent, use **Remove biometric data**: this deletes their photo and
 template and keeps their attendance history. Record their attendance with **Manual
@@ -127,3 +127,15 @@ Then assign staff to the **Attendance admin** or **Instructor** group in `/admin
   Assign instructors to batches on the *Staff* page.
 - E-mail notifications stay off until you configure SMTP, complete *Settings* and verify
   recipients (see [NOTIFICATIONS.md](NOTIFICATIONS.md)).
+
+## Upgrading to the release with the real-person check (migration 0017)
+
+- Run `migrate` as usual. Existing photos and templates are kept as front views, and authorised
+  students stay authorised. Nobody has to enrol again.
+- The kiosk now asks everyone for head turns before it proposes a match. A student with only a
+  front photo can do them, but matching a turned face is more reliable with side photos. Use
+  **Replace photos** to take all four; an admin then reviews and authorises the student again.
+- The privacy notice now mentions four photos and the head turns, and its version is 1.1. If your
+  `.env` sets `PRIVACY_NOTICE_VERSION`, update it there too.
+- If the kiosk takes left for right, the camera delivers a mirror image: set
+  `FACE_CAMERA_MIRRORED=true` before anyone enrols.

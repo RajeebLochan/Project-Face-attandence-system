@@ -18,8 +18,10 @@ It is built for two kinds of users:
 >   made at the time. The steps that only the repository owner can take are in
 >   [docs/INCIDENT_CLEANUP_RUNBOOK.md](docs/INCIDENT_CLEANUP_RUNBOOK.md); that work is not done yet.
 > - Face matching has not been evaluated on real people. Its error rates are unknown, the
->   threshold is the model author's published default, and there is no protection against a
->   printed photo or a screen. Treat recognition as a convenience for staff, never as proof.
+>   threshold is the model author's published default. The kiosk asks for random head turns, which
+>   a still photo on a phone or on paper cannot follow, but a video that happens to follow them can
+>   still pass. That check has not been tried with real phones and people either. Treat recognition
+>   as a convenience for staff, never as proof.
 
 ![Today page with the day's register](docs/screenshots/dashboard.png)
 
@@ -30,6 +32,8 @@ It is built for two kinds of users:
   operational problems such as failed e-mails or a stopped worker.
 - **Kiosk.**
   - The browser shows a live camera preview and sends one small frame at a time.
+  - After a first match it asks for two head turns in a random order (left, right or up, looking
+    straight again after each), so that a still photo on a phone is refused.
   - The server proposes a student by ID, and the staff member confirms or rejects.
   - Check-in and check-out are separate, explicit modes.
 - **Manual attendance.**
@@ -114,10 +118,14 @@ Without the models, the kiosk and photo enrolment show a clear error; everything
    - Add staff on the *Staff* page. Attendance admins see everything; instructors only see the
      batches you assign them, including on direct links and exports.
 2. **Students.**
-   - Enrol one at a time (consent, details, photo) or import a CSV.
+   - Enrol one at a time (consent, details, four guided photos: front, left, right, up) or import a
+     CSV. Each photo is checked as it is taken.
    - A photo is used for recognition only after an admin has reviewed it on the student's page.
 3. **Each day.**
    - Open the kiosk, choose *Check in* or *Check out*, and start the camera.
+   - The person looks straight ahead, then follows the arrows on the screen. If the turns are not
+     seen within 25 seconds, nothing is recorded; after three failures the kiosk refuses that student
+     for five minutes. Use manual attendance for anyone who cannot do the turns.
    - When the page proposes a student, compare the person with the enrolment photo, then press
      *Confirm* or *Not this person*. A repeated confirmation changes nothing.
 4. **When the camera can't help**, use *Manual attendance*: search, pick the student, give a
@@ -253,7 +261,7 @@ deploy/restore.sh /secure/backups/db-STAMP.dump /secure/backups/private-STAMP.ta
 - **Consent:**
   - Recorded with the time, the staff member and the privacy-notice version.
   - Recognition needs consent, a reviewed photo and authorisation.
-  - *Remove biometric data* deletes the photo and face template and keeps attendance history.
+  - *Remove biometric data* deletes all photos and face templates and keeps attendance history.
 - **Kiosk frames** are analysed in memory and discarded.
 - **Logs** contain record IDs, not names, photos or face templates.
 - **Privacy notice:** `templates/privacy_notice.html` is a template your institution must
@@ -295,8 +303,12 @@ request, and never commit `.env`, databases, photos or exports.
 ## Known limitations
 
 - Recognition accuracy, false matches and missed matches have not been measured on real people;
-  the threshold is not calibrated for your cameras or students. There is no liveness check, so
-  staff must watch every match.
+  the threshold is not calibrated for your cameras or students. The match score is a scale, not a
+  probability.
+- The real-person check uses head movement only. It refuses still pictures. It does not recognise a
+  screen as such, so a video, a live video call or side-on pictures shown in the requested order can
+  pass, and so could a three-dimensional mask. Staff must still watch every match. The check has been
+  tested with simulated geometry, not with real phones and people.
 - Real webcams, tablets and browsers other than Chromium have not been tested.
 - E-mail delivery to real inboxes has not been tested against a real provider, and SMTP can
   occasionally deliver a message twice.

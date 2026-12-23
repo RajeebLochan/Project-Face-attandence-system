@@ -12,7 +12,7 @@ from app1.recognition.service import identify
 from app1.services import students as student_service
 from app1.storage import PrivateMediaStorage
 
-from .fakes import FakeFaceEngine, colour_embedding, one_face
+from .fakes import ANGLES, FakeFaceEngine, colour_embedding, one_face
 from .helpers import BLUE, GREEN, GREY, RED, AppTestCase, make_student, solid
 
 MODEL = FakeFaceEngine.model_version
@@ -44,6 +44,17 @@ class GalleryMappingTests(AppTestCase):
         result = match(RED)
         self.assertEqual(result.status, "ambiguous")
         self.assertIsNone(result.student_id)
+
+    def test_any_of_a_students_views_can_match_and_they_never_compete(self):
+        student = make_student(colour=RED)
+        FaceEmbedding.objects.create(student=student, model_version=MODEL, pose="left",
+                                     vector=colour_embedding(solid(BLUE)).astype("<f4").tobytes())
+        other = make_student(colour=GREEN)
+        self.assertEqual(match(RED).student_id, student.pk)
+        self.assertEqual(match(BLUE).student_id, student.pk)
+        self.assertEqual(match(GREEN).student_id, other.pk)
+        # The runner-up is the other student, not this student's own second view.
+        self.assertGreater(match(RED).runner_up_distance, 1.0)
 
     def test_threshold_is_a_strict_distance_limit(self):
         student = make_student(colour=RED)
@@ -136,8 +147,9 @@ class GalleryCacheTests(AppTestCase):
         admin = self.admin_user()
         student = make_student(colour=RED)
         with self.captureOnCommitCallbacks(execute=True):
-            updated = student_service.replace_photo(student, image_bgr=solid(BLUE),
-                                                    face=one_face(solid(BLUE))[0], actor=admin)
+            views = {pose: student_service.EnrolmentView(solid(BLUE), one_face(solid(BLUE), pose=pose)[0])
+                     for pose in ANGLES}
+            updated = student_service.replace_photo(student, views=views, actor=admin)
             student_service.set_authorization(updated, True, actor=admin)
         self.assertEqual(match(BLUE).student_id, student.pk)
         self.assertNotEqual(match(RED).status, "match")

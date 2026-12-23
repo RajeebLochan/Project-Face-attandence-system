@@ -5,6 +5,9 @@ the engine's model version. The cache is rebuilt only when a cheap signature que
 over the eligible rows changes (so updates made by other worker processes are picked
 up), or when a signal invalidates it in this process. Matching never reads or
 re-encodes enrolment photos.
+
+A student can have several templates (front, left, right, up). A face is compared with all
+of them and the closest one counts; the runner-up is always a *different* student.
 """
 import logging
 import threading

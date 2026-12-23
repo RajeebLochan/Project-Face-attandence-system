@@ -29,6 +29,8 @@ class DetectedFace:
     box: tuple  # (x, y, width, height) in the analysed image's pixel coordinates
     score: float  # detector score, NOT a recognition confidence
     embedding: np.ndarray  # L2-normalised float32 vector
+    # 5x2 points: the person's right eye, left eye, nose tip, right and left mouth corner.
+    landmarks: np.ndarray | None = None
 
 
 def normalise(vector) -> np.ndarray:
@@ -99,7 +101,10 @@ class OpenCVFaceEngine(FaceEngine):
                 x0, y0 = max(0, x), max(0, y)
                 x1, y1 = min(width, x + w), min(height, y + h)
                 box = (x0, y0, max(0, x1 - x0), max(0, y1 - y0))
-                results.append(DetectedFace(box=box, score=float(row[-1]), embedding=embedding))
+                landmarks = np.asarray(row[4:14], dtype=np.float32).reshape(5, 2).copy()
+                results.append(
+                    DetectedFace(box=box, score=float(row[-1]), embedding=embedding, landmarks=landmarks)
+                )
         return results
 
 

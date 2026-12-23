@@ -1,0 +1,7 @@
+{% with angles=student.angle_photos.all %}
+{% if angles %}
+<ul class="capture-slots">
+  {% for photo in angles %}<li><img src="{% url 'student-photo-angle' student.pk photo.pose %}" alt="{{ photo.get_pose_display }}: {{ student.name }}"><span class="help">{{ photo.get_pose_display }}</span></li>{% endfor %}
+</ul>
+{% else %}<p class="help">Only a front photo is stored. Recognition works, but taking all four photos again makes the head-turn check more reliable.</p>{% endif %}
+{% endwith %}

@@ -57,6 +57,21 @@ class RealModelTests(SimpleTestCase):
         self.assertEqual(features[0].shape, (EMBEDDING_DIM,))
         np.testing.assert_array_equal(features[0], features[1])
 
+    def test_landmark_order_matches_the_pose_code(self):
+        """alignCrop maps YuNet's landmarks onto SFace's fixed template, whose first point is the
+        eye on the image's left (the person's right eye). A face drawn in that template order
+        must come out upright and unscaled, and must read as facing front."""
+        from app1.recognition.pose import head_pose, is_front
+
+        template = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366],
+                             [41.5493, 92.3655], [70.7299, 92.2041]], np.float32)
+        rng = np.random.default_rng(2)
+        image = rng.integers(0, 256, (112, 112, 3), dtype=np.uint8)
+        row = np.concatenate([[0, 0, 112, 112], template.reshape(-1), [0.99]]).astype(np.float32)
+        crop = get_engine()._recognizer.alignCrop(image, row)
+        self.assertLess(np.abs(crop.astype(int) - image.astype(int)).mean(), 5)
+        self.assertTrue(is_front(head_pose(template)))
+
     def test_concurrent_use_is_safe(self):
         engine = get_engine()
         errors = []

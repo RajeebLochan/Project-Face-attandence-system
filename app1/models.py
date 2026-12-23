@@ -118,17 +118,46 @@ class Student(models.Model):
         return bool(self.guardian_email) and self.guardian_email_verified.lower() == self.guardian_email.lower()
 
 
+class FacePose(models.TextChoices):
+    """Directions of the enrolment photos. "Left" and "right" are the person's own."""
+
+    FRONT = "front", "Front"
+    LEFT = "left", "Turned left"
+    RIGHT = "right", "Turned right"
+    UP = "up", "Looking up"
+
+
+class AnglePhoto(models.Model):
+    """Enrolment photo from another direction. The front photo is ``Student.image``."""
+
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="angle_photos")
+    pose = models.CharField(max_length=8, choices=FacePose.choices)
+    # Private, like Student.image: only served by a permission-checked view.
+    image = models.ImageField(upload_to=student_photo_path, storage=private_storage)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["student", "pose"], name="uniq_angle_photo_student_pose"),
+        ]
+
+    def __str__(self):
+        return f"{self.get_pose_display()} photo of student #{self.student_id}"
+
+
 class FaceEmbedding(models.Model):
-    """One face template per student per model version. Never exposed through views."""
+    """One face template per student, photo direction and model version. Never exposed through views."""
 
     student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="embeddings")
     model_version = models.CharField(max_length=64)
+    pose = models.CharField(max_length=8, choices=FacePose.choices, default=FacePose.FRONT)
     vector = models.BinaryField()
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["student", "model_version"], name="uniq_embedding_student_model"),
+            models.UniqueConstraint(fields=["student", "model_version", "pose"], name="uniq_embedding_student_pose"),
         ]
 
     def __str__(self):
