@@ -4,7 +4,8 @@
 {$SITE_ADDRESS} {
 	encode zstd gzip
 	request_body {
-		max_size 8MB
+		# Enrolment sends four photos (front, left, right, up) of up to 5 MB each.
+		max_size 24MB
 	}
 
 	# Static assets from the shared volume. Private biometric files are NOT mounted

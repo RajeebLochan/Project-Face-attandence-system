@@ -24,10 +24,10 @@ from ..forms import (
     StudentFilterForm,
     StudentStatusForm,
 )
-from ..models import Attendance, AuditEvent, BatchMembership, OutboundEmail
+from ..models import Attendance, AuditEvent, BatchMembership, FacePose, OutboundEmail
 from ..notifications import verification
 from ..recognition.engine import ModelUnavailable
-from ..recognition.service import MESSAGES, check_single_face
+from ..recognition.service import MESSAGES, check_single_face, enrolment_photo_problem
 from ..services import students as student_service
 from ..services.register import statuses_for_day
 from ..storage import PrivateMediaStorage
@@ -52,16 +52,28 @@ def scoped_student(request, pk):
     return get_object_or_404(scope.students_for(request.user), pk=pk)
 
 
-def _face_from_form(form):
-    try:
-        check = check_single_face(form.image_bgr)
-    except ModelUnavailable:
-        form.add_error(None, MODEL_MISSING)
-        return None
-    if check.status != "ok":
-        form.add_error("photo", MESSAGES[check.status])
-        return None
-    return check.face
+def _views_from_form(form):
+    """Check all enrolment photos. Returns {pose: EnrolmentView}, or None after adding errors."""
+    views, front = {}, None
+    for pose, name in form.PHOTO_FIELDS.items():  # the front comes first; the others need it
+        image = form.images_bgr[pose]
+        try:
+            check = check_single_face(image)
+        except ModelUnavailable:
+            form.add_error(None, MODEL_MISSING)
+            return None
+        if check.status != "ok":
+            form.add_error(name, MESSAGES[check.status])
+            continue
+        if pose == FacePose.FRONT:
+            front = check.face
+        elif front is None:
+            continue
+        problem = enrolment_photo_problem(pose, check.face, front)
+        if problem:
+            form.add_error(name, problem)
+        views[pose] = student_service.EnrolmentView(image, check.face)
+    return None if form.errors else views
 
 
 def current_membership(student):
@@ -153,12 +165,15 @@ def student_detail(request, pk):
 
 @perm("app1.view_student_photo")
 @require_GET
-def student_photo(request, pk):
+def student_photo(request, pk, pose=FacePose.FRONT):
     student = scoped_student(request, pk)
-    if not student.image:
+    image = student.image
+    if pose != FacePose.FRONT:
+        image = get_object_or_404(student.angle_photos, pose=pose).image
+    if not image:
         raise Http404("No photo")
     try:
-        handle = PrivateMediaStorage().open(student.image.name, "rb")
+        handle = PrivateMediaStorage().open(image.name, "rb")
     except (FileNotFoundError, SuspiciousFileOperation):
         raise Http404("No photo") from None
     response = FileResponse(handle, content_type="image/jpeg")
@@ -174,16 +189,14 @@ def student_photo(request, pk):
 def student_enroll(request):
     form = StudentEnrollmentForm(request.POST or None, request.FILES or None)
     if request.method == "POST" and form.is_valid():
-        face = _face_from_form(form)
-        if face is not None:
+        views = _views_from_form(form)
+        if views is not None:
             try:
-                student = student_service.enroll_student(
-                    form.save(commit=False), image_bgr=form.image_bgr, face=face, actor=request.user
-                )
+                student = student_service.enroll_student(form.save(commit=False), views=views, actor=request.user)
             except IntegrityError:
                 form.add_error("registration_number", "A student with this registration number already exists.")
             else:
-                messages.success(request, "Student enrolled. An administrator must review and authorize the photo.")
+                messages.success(request, "Student enrolled. An administrator must review and authorize the photos.")
                 return redirect("student-detail", pk=student.pk)
     return render(request, "students/enroll.html", {"form": form})
 
@@ -316,10 +329,10 @@ def student_photo_replace(request, pk):
     student = scoped_student(request, pk)
     form = PhotoReplaceForm(request.POST or None, request.FILES or None)
     if request.method == "POST" and form.is_valid():
-        face = _face_from_form(form)
-        if face is not None:
-            student_service.replace_photo(student, image_bgr=form.image_bgr, face=face, actor=request.user)
-            messages.success(request, "Photo replaced. The student must be authorized again.")
+        views = _views_from_form(form)
+        if views is not None:
+            student_service.replace_photo(student, views=views, actor=request.user)
+            messages.success(request, "Photos replaced. The student must be authorized again.")
             return redirect("student-detail", pk=student.pk)
     return render(request, "students/photo_replace.html", {"form": form, "student": student})
 
@@ -351,7 +364,7 @@ def student_remove_biometrics(request, pk):
     form = ReasonForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         student_service.remove_biometrics(student, actor=request.user, reason=form.cleaned_data["reason"])
-        messages.success(request, "Photo and face template deleted; consent recorded as withdrawn.")
+        messages.success(request, "Photos and face templates deleted; consent recorded as withdrawn.")
         return redirect("student-detail", pk=student.pk)
     return render(request, "students/remove_biometrics.html", {"form": form, "student": student})
 

@@ -56,7 +56,7 @@ least once a term.
 ## Retention and deletion
 
 - **Consent withdrawn or no longer needed.** *Remove biometric data* on the student page deletes
-  the photo file (after the database change commits) and all face templates. Attendance stays.
+  all photo files (after the database change commits) and all face templates. Attendance stays.
 - **Student left.** *Mark as left* from a date keeps their history and stops them appearing on the
   register.
 - **Full deletion** is possible only for students with no attendance records.

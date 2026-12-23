@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>Enrol student</h1>
-    <p class="sub">Photos are stored privately. An attendance admin reviews each photo before recognition is switched on.</p>
+    <p class="sub">Photos are stored privately. An attendance admin reviews the photos before recognition is switched on.</p>
   </div>
 </div>
 {% include "includes/form_errors.html" %}
@@ -24,10 +24,10 @@
     <p class="help">Students who do not consent to face recognition are added with <a href="{% url 'student-import' %}">CSV import</a> and use manual attendance.</p>
   </section>
   <section class="panel" aria-labelledby="photo-title">
-    <h2 id="photo-title">Consent and photo</h2>
+    <h2 id="photo-title">Consent and photos</h2>
     <p class="secondary small mt-1">Give the student (or parent or guardian) the <a href="{% url 'privacy-notice' %}" target="_blank" rel="noopener">privacy notice, version {{ privacy_notice_version }}</a> first.</p>
     {% include "includes/field.html" with field=form.consent %}
-    {% include "includes/photo_capture.html" with field=form.photo %}
+    {% include "includes/guided_photos.html" %}
     <div class="actions">
       <button class="btn btn-primary" type="submit">Enrol student</button>
       <a class="btn" href="{% url 'student-list' %}">Cancel</a>

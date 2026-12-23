@@ -267,6 +267,16 @@ KIOSK_MIN_FRAME_INTERVAL_SECONDS = env_float("KIOSK_MIN_FRAME_INTERVAL_SECONDS",
 KIOSK_MAX_CONCURRENT_ANALYSES = env_int("KIOSK_MAX_CONCURRENT_ANALYSES", 1, minimum=1, maximum=16)
 KIOSK_CANDIDATE_MAX_AGE_SECONDS = env_int("KIOSK_CANDIDATE_MAX_AGE_SECONDS", 120, minimum=10)
 
+# Real-person check (app1/recognition/liveness.py). There is deliberately no switch to turn
+# it off: people who cannot do the head turns are recorded with manual attendance.
+KIOSK_LIVENESS_TURNS = env_int("KIOSK_LIVENESS_TURNS", 2, minimum=1, maximum=3)
+KIOSK_LIVENESS_TIMEOUT_SECONDS = env_int("KIOSK_LIVENESS_TIMEOUT_SECONDS", 25, minimum=5, maximum=120)
+# After this many failed checks in a row a student is refused at the kiosk for a while.
+KIOSK_LIVENESS_MAX_FAILURES = env_int("KIOSK_LIVENESS_MAX_FAILURES", 3, minimum=1, maximum=20)
+KIOSK_LIVENESS_LOCK_SECONDS = env_int("KIOSK_LIVENESS_LOCK_SECONDS", 300, minimum=10)
+# Set to true only if the camera or its driver delivers a mirror image (left and right swapped).
+FACE_CAMERA_MIRRORED = env_bool("FACE_CAMERA_MIRRORED", False)
+
 # --- E-mail ---------------------------------------------------------------
 # Attendance e-mails are written to an outbox table and sent by a separate worker
 # (`python manage.py run_notification_worker`). Credentials only come from the environment.
@@ -295,7 +305,7 @@ TEST_EMAIL_INTERVAL_SECONDS = env_int("TEST_EMAIL_INTERVAL_SECONDS", 60, minimum
 BACKDATED_ENTRY_MINUTES = env_int("BACKDATED_ENTRY_MINUTES", 15, minimum=1)
 
 # Version of the institution's privacy notice that staff confirm consent against.
-PRIVACY_NOTICE_VERSION = env("PRIVACY_NOTICE_VERSION", "1.0")
+PRIVACY_NOTICE_VERSION = env("PRIVACY_NOTICE_VERSION", "1.1")
 
 # --- Logging ---------------------------------------------------------------
 # Never log images, embeddings, names or e-mail addresses; log primary keys only.

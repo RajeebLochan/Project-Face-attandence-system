@@ -1,17 +1,23 @@
 """Browser kiosk: the browser captures frames, the server analyses each one.
 
 Each request analyses exactly one bounded-size frame and returns. Nothing here opens
-a server camera, starts threads, shows windows or plays sound. A recognised face only
-produces a *candidate*: a staff member confirms it, and the confirmation carries a
-server-signed token, so a client can never assert a student ID or a match by itself.
+a server camera, starts threads, shows windows or plays sound.
+
+A recognised face is not enough. It starts a real-person check (``recognition.liveness``):
+the kiosk asks for random head turns, and every accepted frame must match the same student.
+The progress lives in the server-side session. Only a completed check produces a *candidate*
+with a server-signed token, which a staff member then confirms. The browser can therefore
+never assert a student ID or a match, or skip the check.
 """
 
 import math
 import threading
+import time
 from functools import wraps
 
 from django.conf import settings
 from django.core import signing
+from django.core.cache import cache
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
@@ -21,14 +27,26 @@ from django.views.decorators.http import require_GET, require_POST
 from .. import scope
 from ..forms import KioskFrameForm
 from ..models import Attendance, AuditEvent, Student
+from ..recognition import liveness
 from ..recognition.engine import ModelUnavailable
-from ..recognition.service import MESSAGES, identify
+from ..recognition.pose import is_front
+from ..recognition.service import MESSAGES, identify, pose_of
 from ..services.attendance import MODES, AttendanceError, record_event
 from ..services.images import ImageValidationError, decode_image
 from ..throttle import allow_rate
 from .students import perm
 
-TOKEN_SALT = "app1.kiosk.candidate"
+# Tokens with this salt are only issued after a completed real-person check.
+TOKEN_SALT = "app1.kiosk.candidate.live"
+SESSION_KEY = "kiosk_challenge"
+
+UNKNOWN_MESSAGE = "Not recognised. If this person is enrolled, use manual attendance."
+AMBIGUOUS_MESSAGE = "No confident match (two enrolled students are too similar). Use manual attendance."
+FAILED_MESSAGES = {
+    liveness.TIMED_OUT: "Not accepted: the head turns were not seen in time. A photo or a phone screen cannot pass.",
+    liveness.WRONG_WAY: "Not accepted: the head turned a different way than asked.",
+    "person_changed": "Not accepted: the face changed during the check.",
+}
 
 _slots_lock = threading.Lock()
 _slots = {"size": None, "semaphore": None}
@@ -125,22 +143,115 @@ def kiosk_recognize(request):
     finally:
         slots.release()
 
+    challenge = request.session.get(SESSION_KEY)
+    if challenge and (challenge["id"] != form.cleaned_data["challenge"] or challenge["mode"] != mode):
+        challenge = None  # the kiosk was restarted or switched mode: begin again
+    if challenge:
+        return _continue_check(request, challenge, result)
+    return _begin_check(request, mode, result)
+
+
+def _failures_key(student_id):
+    return f"kiosk-liveness-fail:{student_id}"
+
+
+def _is_locked(student_id):
+    return cache.get(_failures_key(student_id), 0) >= settings.KIOSK_LIVENESS_MAX_FAILURES
+
+
+def _begin_check(request, mode, result):
+    """First recognised frame: remember who it looks like and ask for the first head turn."""
     if result.status in MESSAGES:
         return _json("unsuitable", reason=result.status, message=MESSAGES[result.status])
     if result.status == "ambiguous":
-        return _json(
-            "ambiguous", message="No confident match (two enrolled students are too similar). Use manual attendance."
-        )
+        return _json("ambiguous", message=AMBIGUOUS_MESSAGE)
+    if result.status != "match" or not _eligible_students(request.user).filter(pk=result.match.student_id).exists():
+        return _json("unknown", message=UNKNOWN_MESSAGE)
+    if _is_locked(result.match.student_id):
+        return _json("locked", message="Too many failed checks for this person. Use manual attendance.")
+    pose = pose_of(result.face)
+    if not is_front(pose):
+        return _json("unsuitable", reason="not_frontal", message="Look straight at the camera.")
+    challenge = liveness.new_challenge(
+        student_id=result.match.student_id,
+        mode=mode,
+        pose=pose,
+        distance=result.match.distance,
+        turns=settings.KIOSK_LIVENESS_TURNS,
+        now=time.time(),
+    )
+    request.session[SESSION_KEY] = challenge
+    return _challenge_response(challenge)
+
+
+def _continue_check(request, challenge, result):
+    """Next frame of a running check. Only frames of the same student make progress."""
+    if liveness.is_expired(challenge, now=time.time(), timeout=settings.KIOSK_LIVENESS_TIMEOUT_SECONDS):
+        if result.status == "no_face":  # the person simply left
+            del request.session[SESSION_KEY]
+            return _json("unsuitable", reason=result.status, message=MESSAGES[result.status])
+        return _fail_check(request, challenge, liveness.TIMED_OUT)
+    if result.status in MESSAGES:
+        return _challenge_response(challenge, hint=MESSAGES[result.status])
     if result.status != "match":
-        return _json("unknown", message="Not recognised. If this person is enrolled, use manual attendance.")
+        return _challenge_response(challenge, hint="Face not recognised at this angle. Turn back a little.")
+    if result.match.student_id != challenge["student"]:
+        return _fail_check(request, challenge, "person_changed")
 
-    student = _eligible_students(request.user).filter(pk=result.match.student_id).first()
-    if student is None:  # eligibility changed between caching and now
-        return _json("unknown", message="Not recognised. If this person is enrolled, use manual attendance.")
+    outcome = liveness.advance(challenge, pose=pose_of(result.face), distance=result.match.distance)
+    if outcome == liveness.WRONG_WAY:
+        return _fail_check(request, challenge, outcome)
+    if outcome == liveness.PASSED:
+        return _candidate_response(request, challenge)
+    request.session[SESSION_KEY] = challenge
+    return _challenge_response(challenge)
 
-    distance = round(result.match.distance, 4)
+
+def _challenge_response(challenge, hint=""):
+    pose = liveness.expected(challenge)
+    return _json(
+        "challenge",
+        message=hint or liveness.INSTRUCTIONS[pose],
+        challenge={
+            "id": challenge["id"],
+            "pose": pose,  # only the current step; the browser never sees the rest
+            "instruction": liveness.INSTRUCTIONS[pose],
+            "step": challenge["index"] + 1,
+            "steps": len(challenge["steps"]),
+        },
+    )
+
+
+def _fail_check(request, challenge, reason):
+    del request.session[SESSION_KEY]
+    key = _failures_key(challenge["student"])
+    cache.add(key, 0, settings.KIOSK_LIVENESS_LOCK_SECONDS)
+    try:
+        cache.incr(key)
+    except ValueError:  # expired between add and incr
+        cache.set(key, 1, settings.KIOSK_LIVENESS_LOCK_SECONDS)
+    return _json("liveness_failed", reason=reason, message=f"{FAILED_MESSAGES[reason]} Nothing was recorded.")
+
+
+def _candidate_response(request, challenge):
+    del request.session[SESSION_KEY]
+    cache.delete(_failures_key(challenge["student"]))
+    student = _eligible_students(request.user).filter(pk=challenge["student"]).first()
+    if student is None:  # eligibility changed during the check
+        return _json("unknown", message=UNKNOWN_MESSAGE)
+
+    mode, distances = challenge["mode"], challenge["distances"]
+    distance = round(sum(distances) / len(distances), 4)
+    score = liveness.match_score(distances, settings.FACE_MATCH_THRESHOLD)
     token = signing.dumps(
-        {"student": student.pk, "user": request.user.pk, "mode": mode, "distance": distance},
+        {
+            "student": student.pk,
+            "user": request.user.pk,
+            "mode": mode,
+            "distance": distance,
+            "score": score,
+            "turns": [step for step in challenge["steps"] if step != "front"],
+        },
         salt=TOKEN_SALT,
     )
     today = Attendance.objects.filter(student=student, date=timezone.localdate()).first()
@@ -157,6 +268,8 @@ def kiosk_recognize(request):
             "photo_url": reverse("student-photo", args=[student.pk]) if can_view_photo else None,
             "distance": distance,
             "threshold": settings.FACE_MATCH_THRESHOLD,
+            "score": score,
+            "frames": len(distances),
             "server_time": timezone.localtime().strftime("%H:%M"),
             "checked_in_at": _clock(today.check_in_time) if today else None,
             "checked_out_at": _clock(today.check_out_time) if today else None,
@@ -193,7 +306,12 @@ def kiosk_confirm(request):
             data["mode"],
             actor=request.user,
             source=AuditEvent.Source.KIOSK,
-            details={"match_distance": data.get("distance"), "match_threshold": settings.FACE_MATCH_THRESHOLD},
+            details={
+                "match_distance": data.get("distance"),
+                "match_threshold": settings.FACE_MATCH_THRESHOLD,
+                "match_score": data.get("score"),
+                "head_turns": data.get("turns"),
+            },
         )
     except AttendanceError as exc:
         return _json(exc.code, 409, message=exc.message)

@@ -25,7 +25,8 @@ control and a manual alternative available.
 - Roles: **Attendance admin** (enrolment, authorisation, data removal, audit log) and
   **Instructor** (kiosk, manual attendance, corrections).
 - Not in scope: timetables, courses, absence or lateness calculation, student self-service,
-  and unsupervised or liveness-checked recognition.
+  and unsupervised recognition. The kiosk's head-turn check refuses still photos; it is not a
+  certified presentation-attack detector.
 
 ## Architecture
 
@@ -37,6 +38,8 @@ one frame in flight                      rate limit, size limits, one analysis s
                                           -> decode + validate image (Pillow)
                                           -> YuNet detect, SFace alignCrop + embedding (OpenCV)
                                           -> match against cached gallery (by student ID)
+                      <--challenge----    "turn left", "look straight", ... (random; progress is
+more frames           --JPEG frame-->      kept in the server session, same student every time)
                       <--candidate----    signed, short-lived token + name + protected photo URL
 staff confirms        --token------->   /kiosk/confirm/ -> transactional, idempotent record
                                           + audit event (actor, source, match distance)
@@ -47,8 +50,8 @@ Main modules:
 | Path | Purpose |
 |---|---|
 | `Project101/settings/` | Environment-driven dev, prod and test settings |
-| `app1/models.py` | `Student`, `FaceEmbedding`, `Attendance`, `AuditEvent` |
-| `app1/recognition/` | Lazy face engine, pinned model files, embedding gallery, identification |
+| `app1/models.py` | `Student`, `AnglePhoto`, `FaceEmbedding`, `Attendance`, `AuditEvent` |
+| `app1/recognition/` | Lazy face engine, pinned model files, embedding gallery, identification, head direction (`pose.py`) and real-person check (`liveness.py`) |
 | `app1/services/` | Image validation, attendance recording, student lifecycle (photo, consent, deletion) |
 | `app1/views/` | Auth, dashboard, students, attendance, reports, kiosk, notifications, administration, error pages |
 | `app1/notifications/` | Outbox enqueueing, recipient rules, delivery worker, daily digest, address verification |

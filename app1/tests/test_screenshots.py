@@ -40,7 +40,7 @@ from app1.recognition.engine import DetectedFace, reset_engine
 from app1.recognition.gallery import gallery
 from app1.storage import PrivateMediaStorage
 
-from .fakes import FakeFaceEngine
+from .fakes import FakeFaceEngine, landmarks_for
 from .helpers import make_user
 
 try:
@@ -288,10 +288,17 @@ class Screenshots(StaticLiveServerTestCase):
         self.shot(page, "/staff/", "staff")
         target = students[7]
         FakeFaceEngine.override = lambda image: [
-            DetectedFace(box=(10, 10, 150, 150), score=0.99, embedding=demo_vector(7))
+            DetectedFace(box=(10, 10, 150, 150), score=0.99, embedding=demo_vector(7),
+                         landmarks=landmarks_for(FakeFaceEngine.pose))
         ]
         page.goto("/kiosk/")
         page.click("#kiosk-start")
+        for _ in range(200):  # follow the head-turn prompts
+            if page.is_visible("#kiosk-candidate"):
+                break
+            asked = page.is_visible("#kiosk-prompt")
+            FakeFaceEngine.pose = page.get_attribute("#kiosk-prompt", "data-pose") if asked else "front"
+            page.wait_for_timeout(50)
         page.wait_for_selector("#kiosk-candidate:not([hidden])")
         page.wait_for_timeout(300)
         page.screenshot(path=str(Path(OUT) / "kiosk.png"), full_page=True)

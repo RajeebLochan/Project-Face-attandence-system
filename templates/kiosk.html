@@ -5,7 +5,7 @@
 <div class="page-head">
   <div>
     <h1>Kiosk</h1>
-    <p class="sub">One person at a time. Nothing is recorded until you confirm the match.</p>
+    <p class="sub">One person at a time. The kiosk asks for a few head turns, and nothing is recorded until you confirm the match.</p>
   </div>
   {% if perms.app1.add_attendance %}<a class="btn" href="{% url 'attendance-manual' %}">Manual attendance</a>{% endif %}
 </div>
@@ -20,6 +20,7 @@
     <div class="camera">
       <video id="kiosk-video" playsinline muted hidden></video>
       <div class="placeholder" id="kiosk-placeholder">Camera off</div>
+      <div class="camera-prompt" id="kiosk-prompt" aria-hidden="true" hidden><span class="arrow" id="kiosk-prompt-arrow"></span><span id="kiosk-prompt-text"></span></div>
     </div>
     <div class="kiosk-controls">
       <fieldset class="field">
@@ -50,7 +51,7 @@
           <div id="candidate-reg" class="mono secondary"></div>
           <div id="candidate-class" class="secondary small"></div>
           <div class="when actions"><time id="candidate-now" class="stamp"></time><span id="candidate-today" class="small secondary"></span></div>
-          <p class="help mt-1">Match distance <span id="candidate-distance" class="num"></span>, limit <span id="candidate-threshold" class="num"></span>. Lower is closer; it is not a probability.</p>
+          <p class="help mt-1">Real-person check passed. Match score <span id="candidate-score" class="num"></span> of 100 over <span id="candidate-frames" class="num"></span> pictures (50 is the limit; it is not a probability). Average distance <span id="candidate-distance" class="num"></span>, limit <span id="candidate-threshold" class="num"></span>.</p>
         </div>
       </div>
       <div class="actions mt-2">
@@ -58,7 +59,7 @@
         <button type="button" class="btn btn-large" id="candidate-reject">Not this person</button>
       </div>
     </div>
-    <p class="help">Frames are analysed on the server and discarded. Matching cannot tell a person from a photo or screen held up to the camera, so stay with the kiosk.</p>
+    <p class="help">Frames are analysed on the server and discarded. The head turns stop a photo or a phone screen showing one. A video can still pass if it happens to follow the requested turns, so stay with the kiosk. Anyone who cannot do the turns is recorded with manual attendance.</p>
   </section>
 </div>
 {% endblock %}

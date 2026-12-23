@@ -2,11 +2,11 @@
 from django.test import override_settings
 from django.urls import reverse
 
-from app1.models import AuditEvent, FaceEmbedding, Student
+from app1.models import AnglePhoto, AuditEvent, FaceEmbedding, Student
 from app1.storage import PrivateMediaStorage
 
 from .fakes import FakeFaceEngine, one_face
-from .helpers import BLUE, RED, AppTestCase, image_bytes, make_student, upload
+from .helpers import BLUE, RED, AppTestCase, four_photos, image_bytes, make_student, make_user, pose_photo, upload
 
 
 def enrolment_data(**overrides):
@@ -17,7 +17,7 @@ def enrolment_data(**overrides):
         "branch": "CSE",
         "year": "2nd Year",
         "consent": "on",
-        "photo": upload(image_bytes(RED)),
+        **four_photos(RED),
     }
     data.update(overrides)
     return {key: value for key, value in data.items() if value is not None}
@@ -38,10 +38,14 @@ class EnrolmentTests(AppTestCase):
         self.assertEqual(student.registration_number, "AB-123")
         self.assertFalse(student.authorized)
         self.assertEqual(student.consent_status, Student.Consent.GIVEN)
-        self.assertEqual(student.consent_notice_version, "1.0")
+        self.assertEqual(student.consent_notice_version, "1.1")
         self.assertEqual(student.consent_recorded_by, self.admin)
         self.assertTrue(PrivateMediaStorage().exists(student.image.name))
-        self.assertEqual(FaceEmbedding.objects.filter(student=student).count(), 1)
+        poses = student.embeddings.values_list("pose", flat=True)
+        self.assertEqual(set(poses), {"front", "left", "right", "up"})
+        self.assertEqual(set(student.angle_photos.values_list("pose", flat=True)), {"left", "right", "up"})
+        for photo in student.angle_photos.all():
+            self.assertTrue(PrivateMediaStorage().exists(photo.image.name))
         self.assertTrue(AuditEvent.objects.filter(action="enrolled", student=student, actor=self.admin).exists())
 
     def assert_rejected(self, data, field, fragment):
@@ -87,7 +91,7 @@ class EnrolmentTests(AppTestCase):
     def test_students_may_share_a_name(self):
         self.client.post(self.url, enrolment_data(name="Same Name", registration_number="R-001"))
         self.client.post(self.url, enrolment_data(name="Same Name", registration_number="R-002",
-                                                   photo=upload(image_bytes(BLUE))))
+                                                   **four_photos(BLUE)))
         self.assertEqual(Student.objects.filter(name="Same Name").count(), 2)
 
     def test_invalid_images(self):
@@ -117,6 +121,36 @@ class EnrolmentTests(AppTestCase):
     def test_byte_limit(self):
         big = upload(b"\xff\xd8\xff" + b"0" * 30_000)
         self.assert_rejected(enrolment_data(photo=big), "photo", "larger than")
+
+    def test_every_direction_is_required(self):
+        for field in ("photo", "photo_left", "photo_right", "photo_up"):
+            with self.subTest(field=field):
+                self.assert_rejected(enrolment_data(**{field: None}), field, "required")
+
+    def test_photos_must_show_the_requested_direction(self):
+        cases = {
+            "photo": (pose_photo("left"), "Look straight"),
+            "photo_left": (pose_photo("front"), "own left"),
+            "photo_right": (pose_photo("left"), "own right"),
+            "photo_up": (pose_photo("front"), "looking up"),
+        }
+        for field, (photo, fragment) in cases.items():
+            with self.subTest(field=field):
+                self.assert_rejected(enrolment_data(**{field: photo}), field, fragment)
+
+    def test_the_same_picture_four_times_is_rejected(self):
+        same = {name: pose_photo("front") for name in four_photos()}
+        self.assert_rejected(enrolment_data(**same), "photo_left", "own left")
+
+    @override_settings(FACE_CAMERA_MIRRORED=True)
+    def test_mirrored_camera_swaps_left_and_right(self):
+        self.assert_rejected(enrolment_data(), "photo_left", "own left")
+        swapped = {"photo_left": pose_photo("right"), "photo_right": pose_photo("left")}
+        self.client.post(self.url, enrolment_data(**swapped))
+        self.assertEqual(Student.objects.count(), 1)
+
+    def test_all_photos_must_show_the_same_person(self):
+        self.assert_rejected(enrolment_data(photo_up=pose_photo("up", BLUE)), "photo_up", "same person")
 
     def test_zero_faces(self):
         FakeFaceEngine.override = lambda image: []
@@ -211,7 +245,7 @@ class BiometricCleanupTests(AppTestCase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(
                 reverse("student-photo-replace", args=[student.pk]),
-                {"photo": upload(image_bytes(BLUE)), "consent": "on"},
+                {**four_photos(BLUE), "consent": "on"},
             )
         self.assertEqual(response.status_code, 302)
         student.refresh_from_db()
@@ -219,7 +253,30 @@ class BiometricCleanupTests(AppTestCase):
         self.assertFalse(self.storage.exists(old_name))
         self.assertTrue(self.storage.exists(student.image.name))
         self.assertFalse(student.authorized)
-        self.assertEqual(student.embeddings.count(), 1)
+        self.assertEqual(student.embeddings.count(), 4)
+        self.assertEqual(student.angle_photos.count(), 3)
+
+    def files(self):
+        return [p for p in self.media_root.rglob("*") if p.is_file()]
+
+    def test_side_photos_are_replaced_withdrawn_and_deleted_with_their_files(self):
+        self.client.post(reverse("student-enroll"), enrolment_data())
+        student = Student.objects.get()
+        self.assertEqual(len(self.files()), 4)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse("student-photo-replace", args=[student.pk]),
+                             {**four_photos(BLUE), "consent": "on"})
+        self.assertEqual((len(self.files()), AnglePhoto.objects.count()), (4, 3))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse("student-remove-biometrics", args=[student.pk]),
+                             {"reason": "Student withdrew consent in writing"})
+        self.assertEqual((self.files(), AnglePhoto.objects.count(), FaceEmbedding.objects.count()), ([], 0, 0))
+
+        self.client.post(reverse("student-enroll"), enrolment_data(registration_number="AB-124"))
+        self.assertEqual(len(self.files()), 4)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse("student-delete", args=[Student.objects.get(registration_number="AB-124").pk]))
+        self.assertEqual((self.files(), AnglePhoto.objects.count()), ([], 0))
 
     def test_old_file_kept_if_transaction_rolls_back(self):
         student = make_student()
@@ -227,7 +284,7 @@ class BiometricCleanupTests(AppTestCase):
         with self.captureOnCommitCallbacks(execute=False) as callbacks:
             self.client.post(
                 reverse("student-photo-replace", args=[student.pk]),
-                {"photo": upload(image_bytes(BLUE)), "consent": "on"},
+                {**four_photos(BLUE), "consent": "on"},
             )
         # Callbacks were captured but not run (as on rollback): the old file still exists.
         self.assertTrue(callbacks)
@@ -284,3 +341,54 @@ class BiometricCleanupTests(AppTestCase):
         })
         event = AuditEvent.objects.get(action="details_changed")
         self.assertEqual(event.details, {"fields": ["branch", "name"]})
+
+
+class PhotoCheckTests(AppTestCase):
+    """Immediate check of each guided photo."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse("student-photo-check")
+
+    def check(self, pose, photo, **extra):
+        return self.client.post(self.url, {"pose": pose, "photo": photo, **extra})
+
+    def test_ok_and_retake(self):
+        self.login(self.admin_user())
+        self.assertEqual(self.check("front", pose_photo("front")).json()["status"], "ok")
+        self.assertEqual(self.check("left", pose_photo("left"), front=pose_photo("front")).json()["status"], "ok")
+        data = self.check("left", pose_photo("front"), front=pose_photo("front")).json()
+        self.assertEqual(data["status"], "retake")
+        self.assertIn("own left", data["message"])
+        data = self.check("up", pose_photo("up", BLUE), front=pose_photo("front")).json()
+        self.assertIn("same person", data["message"])
+        self.assertEqual(self.check("left", pose_photo("left")).status_code, 400)  # no front photo
+        self.assertEqual(self.check("behind", pose_photo("front")).status_code, 400)
+        self.assertEqual([p for p in self.media_root.rglob("*") if p.is_file()], [])
+
+    def test_permissions(self):
+        self.assertEqual(self.check("front", pose_photo("front")).status_code, 401)
+        self.login(make_user("nobody"))
+        self.assertEqual(self.check("front", pose_photo("front")).status_code, 403)
+
+    @override_settings(FACE_ENGINE="app1.tests.fakes.UnavailableFaceEngine")
+    def test_model_unavailable(self):
+        self.login(self.admin_user())
+        self.assertEqual(self.check("front", pose_photo("front")).status_code, 503)
+
+
+class AnglePhotoAccessTests(AppTestCase):
+    def test_side_photos_are_private(self):
+        self.login(self.admin_user())
+        self.client.post(reverse("student-enroll"), enrolment_data())
+        url = reverse("student-photo-angle", args=[Student.objects.get().pk, "left"])
+        response = self.client.get(url)
+        self.assertEqual((response.status_code, response["Content-Type"]), (200, "image/jpeg"))
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(self.client.get(url.replace("left", "behind")).status_code, 404)
+        review = self.client.get(reverse("student-authorize", args=[Student.objects.get().pk]))
+        self.assertContains(review, url)
+        self.login(self.instructor())  # not this student's batch
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code, 302)

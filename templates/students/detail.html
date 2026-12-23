@@ -70,12 +70,12 @@
       <h2 id="face-title">Face recognition</h2>
       <div class="mt-1">{% include "students/_consent_badge.html" %} {% if student.authorized %}<span class="tag tag-ok">Authorised</span>{% endif %}</div>
       {% if student.image %}
-        {% if perms.app1.view_student_photo %}<img class="photo mt-2" src="{% url 'student-photo' student.pk %}" alt="Enrolment photo of {{ student.name }}">{% else %}<p class="muted mt-1">A photo is stored. You cannot view it with your role.</p>{% endif %}
+        {% if perms.app1.view_student_photo %}<img class="photo mt-2" src="{% url 'student-photo' student.pk %}" alt="Enrolment photo of {{ student.name }}">{% include "students/_angle_photos.html" %}{% else %}<p class="muted mt-1">A photo is stored. You cannot view it with your role.</p>{% endif %}
       {% else %}<p class="muted mt-1">No photo stored. This student uses manual attendance.</p>{% endif %}
       {% if student.consent_recorded_at %}<p class="help">Consent {{ student.get_consent_status_display|lower }} {{ student.consent_recorded_at|date:"j M Y" }}{% if student.consent_notice_version %}, notice v{{ student.consent_notice_version }}{% endif %}</p>{% endif %}
       <div class="actions mt-2">
-        {% if perms.app1.authorize_student and student.image %}<a class="btn" href="{% url 'student-authorize' student.pk %}">Review photo</a>{% endif %}
-        {% if perms.app1.change_student %}<a class="btn" href="{% url 'student-photo-replace' student.pk %}">{% if student.image %}Replace photo{% else %}Add photo with consent{% endif %}</a>{% endif %}
+        {% if perms.app1.authorize_student and student.image %}<a class="btn" href="{% url 'student-authorize' student.pk %}">Review photos</a>{% endif %}
+        {% if perms.app1.change_student %}<a class="btn" href="{% url 'student-photo-replace' student.pk %}">{% if student.image %}Replace photos{% else %}Add photos with consent{% endif %}</a>{% endif %}
       </div>
     </section>
 

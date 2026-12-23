@@ -6,7 +6,7 @@ from django.conf import settings
 from django.contrib.auth.forms import AuthenticationForm
 from django.utils import timezone
 
-from .models import BRANCH_CHOICES, YEAR_CHOICES, Attendance, Student
+from .models import BRANCH_CHOICES, YEAR_CHOICES, Attendance, FacePose, Student
 from .services.attendance import MODES
 from .services.images import ImageValidationError, decode_image
 
@@ -20,18 +20,46 @@ class LoginForm(AuthenticationForm):
     password = forms.CharField(strip=False, widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}))
 
 
-class PhotoFieldMixin:
-    """Decode and validate the uploaded photo; the decoded image is kept on the form."""
+class FacePhotosMixin:
+    """Four guided photos. Each is decoded and validated; the images are kept on the form."""
 
-    image_bgr = None
+    PHOTO_FIELDS = {
+        FacePose.FRONT: "photo",
+        FacePose.LEFT: "photo_left",
+        FacePose.RIGHT: "photo_right",
+        FacePose.UP: "photo_up",
+    }
+    PHOTO_LABELS = {
+        FacePose.FRONT: "Front: look straight at the camera",
+        FacePose.LEFT: "Left: turn the head to the student's own left",
+        FacePose.RIGHT: "Right: turn the head to the student's own right",
+        FacePose.UP: "Up: lift the chin and look up",
+    }
 
-    def clean_photo(self):
-        upload = self.cleaned_data.get("photo")
-        try:
-            self.image_bgr = decode_image(upload, max_bytes=settings.ENROLMENT_PHOTO_MAX_BYTES)
-        except ImageValidationError as exc:
-            raise forms.ValidationError(exc.message, code=exc.code) from None
-        return upload
+    def add_photo_fields(self):
+        self.images_bgr = {}
+        for pose, name in self.PHOTO_FIELDS.items():
+            self.fields[name] = forms.FileField(
+                label=self.PHOTO_LABELS[pose],
+                widget=forms.FileInput(attrs={"accept": "image/jpeg,image/png"}),
+            )
+
+    def photo_slots(self):
+        """(pose, bound field) pairs in capture order, for the template."""
+        return [(pose.value, self[name]) for pose, name in self.PHOTO_FIELDS.items()]
+
+    def clean(self):
+        cleaned = super().clean()
+        for pose, name in self.PHOTO_FIELDS.items():
+            if name not in self.cleaned_data:  # missing or empty; already reported
+                continue
+            try:
+                self.images_bgr[pose] = decode_image(
+                    self.cleaned_data[name], max_bytes=settings.ENROLMENT_PHOTO_MAX_BYTES
+                )
+            except ImageValidationError as exc:
+                self.add_error(name, forms.ValidationError(exc.message, code=exc.code))
+        return cleaned
 
 
 def consent_field():
@@ -79,27 +107,26 @@ class StudentDetailsForm(forms.ModelForm):
         return number
 
 
-class StudentEnrollmentForm(PhotoFieldMixin, StudentDetailsForm):
-    photo = forms.FileField(
-        label="Face photo",
-        help_text="JPEG or PNG showing exactly one face. Use the camera or choose a file.",
-        widget=forms.ClearableFileInput(attrs={"accept": "image/jpeg,image/png"}),
-    )
-
+class StudentEnrollmentForm(FacePhotosMixin, StudentDetailsForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.add_photo_fields()
         self.fields["consent"] = consent_field()
 
 
-class PhotoReplaceForm(PhotoFieldMixin, forms.Form):
-    photo = forms.FileField(
-        label="New face photo",
-        widget=forms.ClearableFileInput(attrs={"accept": "image/jpeg,image/png"}),
-    )
-
+class PhotoReplaceForm(FacePhotosMixin, forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.add_photo_fields()
         self.fields["consent"] = consent_field()
+
+
+class PhotoCheckForm(forms.Form):
+    """One captured photo, checked while the student is still in front of the camera."""
+
+    pose = forms.ChoiceField(choices=FacePose.choices)
+    photo = forms.FileField()
+    front = forms.FileField(required=False)
 
 
 class AuthorizationForm(forms.Form):
@@ -210,6 +237,8 @@ class AttendanceCorrectionForm(forms.Form):
 class KioskFrameForm(forms.Form):
     mode = forms.ChoiceField(choices=list(MODES.items()))
     frame = forms.FileField()
+    # Which real-person check this frame belongs to; anything else starts a new one.
+    challenge = forms.CharField(required=False, max_length=32)
 
 
 # --- Operations forms ---------------------------------------------------------------

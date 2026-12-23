@@ -4,6 +4,8 @@
  * - The browser owns the camera (getUserMedia) and sends one downscaled JPEG frame at
  *   a time. A new frame is captured only after the previous response arrives, so frames
  *   never queue up when the server is slower than the camera (backpressure).
+ * - After a first match the server asks for head turns ("challenge"). This script only shows
+ *   the current instruction and keeps sending frames; the server judges every step.
  * - The server answers with a state. For a "candidate", scanning pauses until the staff
  *   member confirms or rejects; confirmation sends the server-signed token back.
  * - Camera tracks are stopped on Stop, on errors, and when the page is hidden or left.
@@ -17,6 +19,9 @@
   const MAX_WIDTH = 640;
   const REQUEST_TIMEOUT_MS = 15000;
   const RESUME_AFTER_RESULT_MS = 2500;
+  const RESUME_AFTER_FAILED_CHECK_MS = 5000;
+  // Arrows point the way the person moves, as seen in the mirrored preview.
+  const ARROWS = { left: "\u2190", right: "\u2192", up: "\u2191", front: "\u25CF" };
   const config = {
     recognizeUrl: root.dataset.recognizeUrl,
     confirmUrl: root.dataset.confirmUrl,
@@ -32,6 +37,9 @@
     start: document.getElementById("kiosk-start"),
     stop: document.getElementById("kiosk-stop"),
     status: document.getElementById("kiosk-status"),
+    prompt: document.getElementById("kiosk-prompt"),
+    promptArrow: document.getElementById("kiosk-prompt-arrow"),
+    promptText: document.getElementById("kiosk-prompt-text"),
     candidate: document.getElementById("kiosk-candidate"),
     photo: document.getElementById("candidate-photo"),
     name: document.getElementById("candidate-name"),
@@ -40,6 +48,8 @@
     today: document.getElementById("candidate-today"),
     distance: document.getElementById("candidate-distance"),
     threshold: document.getElementById("candidate-threshold"),
+    score: document.getElementById("candidate-score"),
+    frames: document.getElementById("candidate-frames"),
     now: document.getElementById("candidate-now"),
     confirm: document.getElementById("candidate-confirm"),
     reject: document.getElementById("candidate-reject"),
@@ -53,13 +63,28 @@
     inFlight: null, // AbortController of the request in progress
     timer: null,
     token: null,
+    challengeId: "", // the real-person check in progress, if any
   };
   // Exposed for automated browser tests only (read-only diagnostics).
   window.__kiosk = { state: state, framesSent: 0 };
 
   function setStatus(message, tone) {
-    el.status.textContent = message;
+    if (el.status.textContent !== message) el.status.textContent = message; // announce changes only
     el.status.dataset.tone = tone || "";
+  }
+
+  function showPrompt(challenge) {
+    state.challengeId = challenge.id;
+    el.promptArrow.textContent = ARROWS[challenge.pose] || "";
+    el.promptText.textContent = challenge.instruction;
+    el.prompt.dataset.pose = challenge.pose;
+    el.prompt.dataset.step = challenge.step;
+    el.prompt.hidden = false;
+  }
+
+  function clearChallenge() {
+    state.challengeId = "";
+    el.prompt.hidden = true;
   }
 
   function mode() {
@@ -116,6 +141,7 @@
     state.running = false;
     state.paused = false;
     state.token = null;
+    clearChallenge();
     clearTimeout(state.timer);
     if (state.inFlight) state.inFlight.abort();
     state.inFlight = null;
@@ -220,6 +246,7 @@
     const form = new FormData();
     form.append("frame", blob, "frame.jpg");
     form.append("mode", mode());
+    form.append("challenge", state.challengeId);
     let result;
     try {
       window.__kiosk.framesSent += 1;
@@ -237,14 +264,24 @@
   function handleRecognition(result) {
     const data = result.data || {};
     switch (data.status) {
+      case "challenge":
+        showPrompt(data.challenge);
+        setStatus("Step " + data.challenge.step + " of " + data.challenge.steps + ": " + data.message);
+        schedule(config.minIntervalMs);
+        return;
+      case "liveness_failed":
+        clearChallenge();
+        setStatus(data.message, "error");
+        schedule(RESUME_AFTER_FAILED_CHECK_MS);
+        return;
       case "candidate":
         showCandidate(data);
         return;
       case "unsuitable":
-        setStatus(data.message, "warn");
-        break;
       case "unknown":
       case "ambiguous":
+      case "locked":
+        clearChallenge();
         setStatus(data.message, "warn");
         break;
       case "throttled":
@@ -272,6 +309,7 @@
 
   function showCandidate(data) {
     const candidate = data.candidate;
+    clearChallenge();
     state.paused = true;
     state.token = candidate.token;
     el.name.textContent = candidate.name;
@@ -283,6 +321,8 @@
     el.today.textContent = parts.length ? parts.join(", ") : "nothing recorded yet";
     el.distance.textContent = Number(candidate.distance).toFixed(3);
     el.threshold.textContent = Number(candidate.threshold).toFixed(3);
+    el.score.textContent = candidate.score;
+    el.frames.textContent = candidate.frames;
     if (el.now) el.now.textContent = candidate.server_time || "";
     if (candidate.photo_url) {
       el.photo.src = candidate.photo_url;
@@ -294,7 +334,7 @@
     el.confirm.textContent = "Confirm " + modeLabel(data.mode);
     el.confirm.disabled = false;
     el.candidate.hidden = false;
-    setStatus("Possible match found. Check the person, then confirm or reject.", "ok");
+    setStatus("Real-person check passed. Check the person, then confirm or reject.", "ok");
     el.confirm.focus();
   }
 
@@ -352,6 +392,7 @@
   });
   document.querySelectorAll('input[name="kiosk-mode"]').forEach((input) =>
     input.addEventListener("change", () => {
+      clearChallenge(); // the server starts a new check for the new mode
       if (!el.candidate.hidden) resume(0);
     })
   );

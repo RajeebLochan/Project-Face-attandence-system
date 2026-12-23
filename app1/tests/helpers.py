@@ -18,7 +18,7 @@ from app1.recognition.gallery import gallery
 from app1.roles import ADMIN_GROUP, INSTRUCTOR_GROUP
 from app1.storage import PrivateMediaStorage
 
-from .fakes import FakeFaceEngine, colour_embedding
+from .fakes import POSE_WIDTHS, FakeFaceEngine, colour_embedding
 
 RED = (32, 32, 224)  # BGR
 BLUE = (224, 32, 32)
@@ -38,6 +38,21 @@ def image_bytes(colour_bgr=RED, size=(320, 240), fmt="JPEG"):
 
 def upload(data, name="photo.jpg", content_type="image/jpeg"):
     return SimpleUploadedFile(name, data, content_type=content_type)
+
+
+def pose_photo(pose, colour_bgr=RED, fmt="JPEG"):
+    """An enrolment photo that the fake engine sees as this head direction."""
+    width = {name: width for width, name in POSE_WIDTHS.items()}.get(pose, 320)
+    return upload(image_bytes(colour_bgr, size=(width, 240), fmt=fmt), f"{pose}.jpg")
+
+
+def four_photos(colour_bgr=RED):
+    return {
+        "photo": pose_photo("front", colour_bgr),
+        "photo_left": pose_photo("left", colour_bgr),
+        "photo_right": pose_photo("right", colour_bgr),
+        "photo_up": pose_photo("up", colour_bgr),
+    }
 
 
 def solid(colour_bgr, size=(320, 240)):

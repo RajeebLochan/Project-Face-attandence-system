@@ -11,7 +11,7 @@ from django.conf import settings
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.test import override_settings, tag
 
-from app1.models import Attendance
+from app1.models import Attendance, Student
 from app1.recognition.engine import ModelUnavailable, reset_engine
 from app1.recognition.gallery import gallery
 
@@ -79,11 +79,82 @@ class KioskBrowserTests(StaticLiveServerTestCase):
         self.page.goto("/kiosk/")
         expect(self.page.locator("#kiosk-status")).to_contain_text("Press Start")
 
+    def follow_prompts(self):
+        """Move the simulated head as the kiosk asks until the candidate appears."""
+        for _ in range(200):
+            if self.page.locator("#kiosk-candidate").is_visible():
+                return
+            prompt = self.page.locator("#kiosk-prompt")
+            FakeFaceEngine.pose = prompt.get_attribute("data-pose") if prompt.is_visible() else "front"
+            self.page.wait_for_timeout(50)
+        self.fail("No candidate after the head turns: " + self.page.inner_text("#kiosk-status"))
+
+    @override_settings(KIOSK_LIVENESS_TIMEOUT_SECONDS=2)
+    def test_still_photo_is_refused(self):
+        FakeFaceEngine.override = lambda image: one_face(solid(RED), pose="front")
+        self.open_kiosk()
+        self.page.click("#kiosk-start")
+        expect(self.page.locator("#kiosk-prompt")).to_be_visible()
+        expect(self.page.locator("#kiosk-status")).to_contain_text("Step 1 of 4")
+        expect(self.page.locator("#kiosk-status")).to_contain_text("Nothing was recorded")
+        expect(self.page.locator("#kiosk-prompt")).to_be_hidden()
+        expect(self.page.locator("#kiosk-candidate")).to_be_hidden()
+        self.page.click("#kiosk-stop")
+        self.assertEqual(Attendance.objects.count(), 0)
+
+    def test_guided_enrolment_photos(self):
+        admin = make_user("enrol-browser", group="Attendance admin")
+        self.client.force_login(admin)
+        self.context.add_cookies([{
+            "name": settings.SESSION_COOKIE_NAME,
+            "value": self.client.cookies[settings.SESSION_COOKIE_NAME].value,
+            "url": self.live_server_url,
+        }])
+        queue = []  # head direction for each picture the server analyses, in order
+        FakeFaceEngine.override = lambda image: one_face(solid(RED), pose=queue.pop(0))
+        self.page.goto("/students/enroll/")
+        self.page.click("[data-start]")
+        prompt, status = self.page.locator("[data-prompt]"), self.page.locator("[data-camera-status]")
+        take = self.page.locator("[data-capture]")
+
+        def shoot(pose, *analysed):
+            expect(prompt).to_have_attribute("data-pose", pose)
+            expect(take).to_be_enabled()
+            queue[:] = analysed
+            take.click()
+
+        shoot("front", "front")
+        shoot("left", "front", "front")  # did not turn: must be taken again
+        expect(status).to_contain_text("own left")
+        shoot("left", "left", "front")
+        shoot("right", "right", "front")
+        shoot("up", "up", "front")
+        expect(status).to_contain_text("All four photos are ready")
+        self.assertTrue(self.page.evaluate("document.querySelector('[data-video]').srcObject === null"))
+
+        self.page.set_viewport_size({"width": 360, "height": 740})
+        self.assertLessEqual(self.page.evaluate(
+            "document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0)
+        self.page.set_viewport_size({"width": 1280, "height": 800})
+
+        self.page.fill("#id_name", "Guided Student")
+        self.page.fill("#id_registration_number", "GUIDED-1")
+        self.page.fill("#id_email", "guided@example.test")
+        self.page.select_option("#id_branch", "CSE")
+        self.page.select_option("#id_year", "1st Year")
+        self.page.check("#id_consent")
+        queue[:] = ["front", "left", "right", "up"]
+        self.page.click("button[type=submit]:has-text('Enrol student')")
+        expect(self.page.locator(".messages")).to_contain_text("Student enrolled")
+        student = Student.objects.get(registration_number="GUIDED-1")
+        self.assertEqual((student.angle_photos.count(), student.embeddings.count()), (3, 4))
+
     def test_candidate_confirm_and_stop_releases_camera(self):
         # The fake camera shows a test pattern; make the fake engine "see" the student.
         FakeFaceEngine.override = lambda image: one_face(solid(RED))
         self.open_kiosk()
         self.page.click("#kiosk-start")
+        self.follow_prompts()
         expect(self.page.locator("#kiosk-candidate")).to_be_visible()
         expect(self.page.locator("#candidate-name")).to_have_text("Browser Student")
         expect(self.page.locator("#candidate-photo")).to_be_visible()
@@ -109,6 +180,7 @@ class KioskBrowserTests(StaticLiveServerTestCase):
         FakeFaceEngine.override = lambda image: one_face(solid(RED))
         self.open_kiosk()
         self.page.click("#kiosk-start")
+        self.follow_prompts()
         expect(self.page.locator("#kiosk-candidate")).to_be_visible()
         self.page.click("#candidate-reject")
         expect(self.page.locator("#kiosk-status")).to_contain_text("Nothing was recorded")

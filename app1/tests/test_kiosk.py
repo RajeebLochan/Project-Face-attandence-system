@@ -22,6 +22,18 @@ class KioskTestCase(AppTestCase):
         data = {"mode": mode, "frame": upload(image_bytes(colour)), **extra}
         return self.client.post(reverse("kiosk-recognize"), data)
 
+    def pass_check(self, colour=RED, mode="check_in"):
+        """Do every requested head turn, like a real person; returns the last answer."""
+        FakeFaceEngine.pose = "front"
+        data = self.recognize(colour, mode).json()
+        for _ in range(10):
+            if data["status"] != "challenge":
+                break
+            FakeFaceEngine.pose = data["challenge"]["pose"]
+            data = self.recognize(colour, mode, challenge=data["challenge"]["id"]).json()
+        FakeFaceEngine.pose = "front"
+        return data
+
     def confirm(self, token):
         return self.client.post(reverse("kiosk-confirm"), {"token": token})
 
@@ -34,8 +46,8 @@ class RecognizeStateTests(KioskTestCase):
 
     def test_candidate_does_not_record_attendance_by_itself(self):
         response = self.recognize()
-        data = response.json()
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual((response.status_code, response.json()["status"]), (200, "challenge"))
+        data = self.pass_check()
         self.assertEqual(data["status"], "candidate")
         self.assertEqual(data["candidate"]["registration_number"], self.student.registration_number)
         self.assertEqual(data["candidate"]["photo_url"], reverse("student-photo", args=[self.student.pk]))
@@ -83,13 +95,18 @@ class RecognizeStateTests(KioskTestCase):
 
     def test_client_supplied_identity_is_ignored(self):
         other = make_student(colour=BLUE)
-        data = self.recognize(colour=RED, student=other.pk, student_id=other.pk, distance="0").json()
+        self.recognize(colour=RED, student=other.pk, student_id=other.pk, distance="0", index="3", live="1")
+        self.assertEqual(self.client.session["kiosk_challenge"]["student"], self.student.pk)
+        data = self.pass_check(colour=RED)
         self.assertEqual(data["candidate"]["registration_number"], self.student.registration_number)
 
     def test_eligibility_rechecked_after_match(self):
         with mock.patch("app1.views.kiosk._eligible_students") as eligible:
-            eligible.return_value.filter.return_value.first.return_value = None
+            eligible.return_value.filter.return_value.exists.return_value = False
             self.assertEqual(self.recognize().json()["status"], "unknown")
+            eligible.return_value.filter.return_value.exists.return_value = True
+            eligible.return_value.filter.return_value.first.return_value = None
+            self.assertEqual(self.pass_check()["status"], "unknown")
 
 
 class BackpressureTests(KioskTestCase):
@@ -118,12 +135,12 @@ class BackpressureTests(KioskTestCase):
         self.client.raise_request_exception = False
         self.assertEqual(self.recognize().status_code, 500)
         FakeFaceEngine.override = None
-        self.assertEqual(self.recognize().json()["status"], "candidate")
+        self.assertEqual(self.recognize().json()["status"], "challenge")
 
 
 class ConfirmTests(KioskTestCase):
     def candidate_token(self, mode="check_in"):
-        return self.recognize(mode=mode).json()["candidate"]["token"]
+        return self.pass_check(mode=mode)["candidate"]["token"]
 
     def test_confirm_records_once_and_audits_distance(self):
         token = self.candidate_token()

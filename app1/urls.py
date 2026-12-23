@@ -1,7 +1,7 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
-from .views import attendance, auth, dashboard, kiosk, manage, notifications, reports, students
+from .views import attendance, auth, capture, dashboard, kiosk, manage, notifications, reports, students
 
 urlpatterns = [
     path("", dashboard.home, name="home"),
@@ -19,6 +19,7 @@ urlpatterns = [
     # Students
     path("students/", students.student_list, name="student-list"),
     path("students/enroll/", students.student_enroll, name="student-enroll"),
+    path("students/photo-check/", capture.photo_check, name="student-photo-check"),
     path("students/import/", manage.import_students, name="student-import"),
     path("students/import/confirm/", manage.import_confirm, name="student-import-confirm"),
     path("students/<int:pk>/", students.student_detail, name="student-detail"),
@@ -29,6 +30,7 @@ urlpatterns = [
     path("students/<int:pk>/status/", students.student_status, name="student-status"),
     path("students/<int:pk>/photo/", students.student_photo, name="student-photo"),
     path("students/<int:pk>/photo/replace/", students.student_photo_replace, name="student-photo-replace"),
+    path("students/<int:pk>/photo/<str:pose>/", students.student_photo, name="student-photo-angle"),
     path("students/<int:pk>/authorize/", students.student_authorize, name="student-authorize"),
     path("students/<int:pk>/remove-biometrics/", students.student_remove_biometrics,
          name="student-remove-biometrics"),

@@ -1,0 +1,26 @@
+{# Guided capture of the front, left, right and up photos, with a file-input fallback for each. #}
+<div class="field" data-guided-capture data-check-url="{% url 'student-photo-check' %}" data-csrf-token="{{ csrf_token }}">
+  <p class="secondary small">Four photos of the same person: front, left, right and up. The camera guides you through them one by one, and each one is checked as you take it.</p>
+  <div class="camera mt-1">
+    <video data-video playsinline muted hidden></video>
+    <div class="placeholder" data-placeholder>Start the camera, or choose a JPEG/PNG file for each photo below.</div>
+    <div class="camera-prompt" data-prompt aria-hidden="true" hidden><span class="arrow" data-prompt-arrow></span><span data-prompt-text></span></div>
+  </div>
+  <div class="actions mt-1">
+    <button type="button" class="btn" data-start>Start camera</button>
+    <button type="button" class="btn btn-primary" data-capture hidden>Take photo</button>
+    <button type="button" class="btn" data-stop hidden>Stop camera</button>
+  </div>
+  <p class="help" data-camera-status role="status" aria-live="polite"></p>
+  <ol class="capture-slots">
+    {% for pose, field in form.photo_slots %}
+    <li class="{% if field.errors %}field-invalid{% endif %}" data-slot="{{ pose }}">
+      <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+      <img data-preview alt="" hidden>
+      {{ field }}
+      <div class="actions"><button type="button" class="btn" data-retake hidden>Retake<span class="visually-hidden"> {{ pose }} photo</span></button></div>
+      <div data-slot-errors>{{ field.errors }}</div>
+    </li>
+    {% endfor %}
+  </ol>
+</div>
